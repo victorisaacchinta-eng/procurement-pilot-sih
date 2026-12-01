@@ -69,9 +69,12 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) 
         raise HTTPException(401, "Session expired. Sign in again.")
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Invalid session. Sign in again.")
-    if claims.get("sub") not in USERS:
+    account = USERS.get(claims.get("sub"))
+    if account is None:
         raise HTTPException(401, "Account no longer exists.")
-    return {"username": claims["sub"], "role": claims.get("role")}
+    # use the account's current role, not the one baked into the token, so a demotion
+    # takes effect at once instead of when the token expires
+    return {"username": claims["sub"], "role": account["role"]}
 
 
 def require_roles(*roles):
