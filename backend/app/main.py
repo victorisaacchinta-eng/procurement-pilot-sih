@@ -350,8 +350,10 @@ def rulebook_apply(rulebook_id: int, body: ApplyIn | None = None, user: dict = D
         for key, value in ((body.values or {}) if body else {}).items():
             if key not in rulebook.EDITABLE:
                 raise HTTPException(422, f"{key} cannot be edited here.")
-            if not (0 < value < 1e12):
-                raise HTTPException(422, f"{key} must be a positive number.")
+            # Values are stored as int, so check the value that will be stored: 0.5 would become 0
+            # and later divide by zero in the collusion and price checks.
+            if not (1 <= value < 1e12) or value != int(value):
+                raise HTTPException(422, f"{key} must be a whole number of at least 1.")
             for rule in data["rules"]:
                 if rule["key"] == key and rule["value"] != int(value):
                     rule.update(value=int(value), method="rule, corrected by " + user["username"],

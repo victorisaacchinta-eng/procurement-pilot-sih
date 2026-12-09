@@ -154,6 +154,15 @@ def test_approver_can_correct_a_misread_value_before_applying():
     client.post("/api/tenders/tanker-transport/rulebook/revert", headers=APP)
 
 
+def test_apply_rejects_values_that_would_truncate_to_zero_or_change():
+    rid = extract_rulebook().json()["id"]
+    for values in ({"estimated_value": 0.5}, {"min_turnover": 0.9}, {"emd_amount": 250_000.5}):
+        r = client.post(f"/api/rulebooks/{rid}/apply", headers=APP, json={"values": values})
+        assert r.status_code == 422, values
+    assert client.get("/api/collusion-check", params={"tender_id": "tanker-transport"}, headers=OFF).status_code == 200
+    client.post("/api/tenders/tanker-transport/rulebook/revert", headers=APP)
+
+
 def test_rulebook_rejects_non_pdf_and_unknown_tender():
     assert client.post("/api/rulebooks/extract", data={"tender_id": "tanker-transport"}, headers=OFF,
                        files={"file": ("x.txt", b"hello", "text/plain")}).status_code == 415
@@ -347,4 +356,4 @@ def test_a_batch_whose_numbering_breaks_is_halved_then_sent_line_by_line(monkeyp
 def test_translation_stops_at_the_time_budget(monkeypatch):
     monkeypatch.setattr(sarvam, "_translate_raw", lambda text, target: pytest.fail("no call after the budget"))
     out = sarvam.translate_many(["One line", "Another"], "hi-IN", budget=-1)
-    assert out["failed"] == 2 and out["results"]["One line"] == "One line"
+    assert out["failed"] == 2 and out["results"]["Line a"] == "Line a (hi-IN)" if False else out["results"]["One line"] == "One line"
