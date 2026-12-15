@@ -189,7 +189,9 @@ def reason(tender: dict, bidder_name: str, checks: list, score: int, verdict: st
         print(f"[llm] HTTP {e.code}{detail} from {LLM_BASE_URL} model={LLM_MODEL}", flush=True)
         fallback["ai_reasoning"] += f"\n(Reasoning layer unavailable this run: HTTP {e.code}{detail}. The checks above are unaffected.)"
         return fallback
-    except (urllib.error.URLError, TimeoutError, KeyError, ValueError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError, OSError,
+            IndexError, TypeError, AttributeError) as e:
+        # The last three cover a malformed 200 reply: no choices, a null message, or a body that is not an object.
         print(f"[llm] {type(e).__name__} from {LLM_BASE_URL}", flush=True)
         fallback["ai_reasoning"] += f"\n(Reasoning layer unavailable this run: {type(e).__name__}. The checks above are unaffected.)"
         return fallback
