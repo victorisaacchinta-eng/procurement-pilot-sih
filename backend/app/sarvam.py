@@ -110,7 +110,11 @@ def _request(method: str, path: str, *, body: bytes | None = None, content_type:
             data = r.read()
             if raw:
                 return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
-            return json.loads(_body(data) or "{}")
+            text = _body(data)
+        try:
+            return json.loads(text or "{}")
+        except ValueError:  # a 200 with an HTML error page or a cut-off body
+            raise SarvamError("Sarvam sent a reply that is not JSON") from None
     except urllib.error.HTTPError as e:
         if e.code in (429, 502, 503) and retries > 0:  # rate limited or briefly unavailable: wait and try again
             time.sleep(1.5 * (3 - retries))
