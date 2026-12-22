@@ -264,6 +264,11 @@ def check_entity_name(bidder_name, bidder):
 
 def check_debarment(bidder_name, bidder=None):
     rec = R.debarment(bidder_name, R.pan_from_gstin((bidder or {}).get("gstin", "")))
+    submitted = ((bidder or {}).get("submitted_at") or "")[:10]
+    if rec and submitted and rec["until"] < submitted:
+        return res("Debarment status", "PASS",
+                   f"Was on the debarment list until {rec['until']}, which lapsed before this bid was submitted on {submitted}{SIM}.",
+                   "GeM / CPPP list")
     if rec:
         how = "" if rec["listed_as"] == bidder_name else (
             f" Listed as \"{rec['listed_as']}\"; matched by {'the PAN behind the GSTIN' if rec['matched_by'] == 'PAN' else 'name'}.")
