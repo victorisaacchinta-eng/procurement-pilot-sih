@@ -9,7 +9,7 @@ os.environ.pop("SARVAM_API_KEY", None)
 import pytest  # noqa: E402
 
 from tests.test_api import ADM, APP, OFF, client, evaluate  # noqa: E402  (same app, same database)
-from app import documents, ledger, registry, sarvam  # noqa: E402
+from app import checks, documents, ledger, registry, sarvam  # noqa: E402
 from app.db import get_db, run_retention  # noqa: E402
 
 SAMPLES = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "samples"
@@ -195,6 +195,15 @@ def test_debarment_survives_a_renamed_or_new_name_bid():
     assert registry.debarment("Apex Safety Products Private Limited")["matched_by"] == "name"
     assert registry.debarment("Apex Protective Solutions", "AAKCA7741E")["matched_by"] == "PAN"
     assert registry.debarment("Apex Safety Solutions Pvt Ltd") is None
+
+
+def test_debarment_applies_only_until_the_listing_lapses():
+    name = "Apex Safety Products Pvt Ltd"  # listed until 2027-03-31
+    for submitted, status in (("2027-03-31T17:00:00+05:30", "FAIL"), ("2027-04-01T10:00:00+05:30", "PASS")):
+        c = checks.check_debarment(name, {"submitted_at": submitted})
+        assert c["status"] == status, (submitted, c)
+    assert "lapsed" in c["reason"] and "2027-03-31" in c["reason"]
+    assert checks.check_debarment(name, {})["status"] == "FAIL"  # no submission date: stay strict
 
 
 # ------------------------------------------------------------------ OCR (Sarvam Vision), mocked
