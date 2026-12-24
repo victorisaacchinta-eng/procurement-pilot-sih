@@ -117,9 +117,12 @@ def deterministic_summary(bidder_name: str, checks: list, score: int, verdict: s
     return "\n".join(lines)
 
 
-def reason(tender: dict, bidder_name: str, checks: list, score: int, verdict: str) -> dict:
+def reason(tender: dict, bidder_name: str, checks: list, score: int, verdict: str, use_model: bool = True) -> dict:
     fallback = {"ai_reasoning": deterministic_summary(bidder_name, checks, score, verdict), "ai_source": "deterministic"}
     if not configured():
+        return fallback
+    if not use_model:
+        fallback["ai_reasoning"] += "\n(The reasoning layer has reached today's limit, so this summary was written by rules. The checks above are unaffected.)"
         return fallback
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -176,22 +179,20 @@ def reason(tender: dict, bidder_name: str, checks: list, score: int, verdict: st
             return fallback
         return {"ai_reasoning": text, "ai_source": f"model:{LLM_MODEL}"}
     except urllib.error.HTTPError as e:
-        # Status and the provider's error code only; never the request, which carries the key.
-        detail = ""
+        # The status and the provider's error code go to the log. Its message can quote the request, so that stays out.
+        code = ""
         try:
             body = json.loads(e.read().decode() or "{}")
             err = body.get("error") if isinstance(body.get("error"), dict) else body  # OpenAI-style or flat
             code = str(err.get("code") or err.get("type") or "")[:60]
-            msg = str(err.get("message") or "")[:220]
-            detail = (f" {code}" if code else "") + (f" on {step}: {msg}" if msg else f" on {step}")
-        except (ValueError, OSError):
+        except (ValueError, OSError, AttributeError):
             pass
-        print(f"[llm] HTTP {e.code}{detail} from {LLM_BASE_URL} model={LLM_MODEL}", flush=True)
-        fallback["ai_reasoning"] += f"\n(Reasoning layer unavailable this run: HTTP {e.code}{detail}. The checks above are unaffected.)"
+        print(f"[llm] HTTP {e.code} {code} on {step} from {LLM_BASE_URL} model={LLM_MODEL}", flush=True)
+        fallback["ai_reasoning"] += "\n(Reasoning layer unavailable this run. The checks above are unaffected.)"
         return fallback
     except (urllib.error.URLError, TimeoutError, KeyError, ValueError, OSError,
             IndexError, TypeError, AttributeError) as e:
         # The last three cover a malformed 200 reply: no choices, a null message, or a body that is not an object.
         print(f"[llm] {type(e).__name__} from {LLM_BASE_URL}", flush=True)
-        fallback["ai_reasoning"] += f"\n(Reasoning layer unavailable this run: {type(e).__name__}. The checks above are unaffected.)"
+        fallback["ai_reasoning"] += "\n(Reasoning layer unavailable this run. The checks above are unaffected.)"
         return fallback

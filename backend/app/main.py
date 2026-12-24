@@ -38,23 +38,38 @@ try:
 except ImportError:
     pass
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, checks as C, collusion, documents, ledger, llm, registry, rulebook, sarvam
+from . import alerts, auth, checks as C, collusion, documents, ledger, limits, llm, registry, rulebook, sarvam
 from .data import TENDERS
 from .db import DB_SCHEMA, IS_PG, RETENTION_DAYS, get_db, init_db, log_access, now_iso, run_retention
 
 DECISIONS = ("Qualified", "Request Clarification", "Hold for Review", "Mark Non-Compliant")
 OVERRIDE_MIN_CHARS = 30
+UPLOADS_USED = "Document reading has reached today's limit. The checks and decisions still work. It starts again after midnight (IST)."
 FRONTEND_DIR = Path(os.environ.get("FRONTEND_DIR", Path(__file__).resolve().parents[2] / "frontend"))
 
 app = FastAPI(title="Procurement Pilot", version="3.0.0")
+
+
+@app.middleware("http")
+async def catch_crashes(request: Request, call_next):
+    """An unexpected error becomes a short answer outside and one line without any content in the log."""
+    try:
+        return await call_next(request)
+    except Exception as e:
+        alerts.crash(e, getattr(request.scope.get("route"), "path", "unknown route"))
+        return JSONResponse({"detail": "Something went wrong on our side. Try again in a minute."}, status_code=500)
+
+
+# The site and its API share one address, so only a frontend hosted somewhere else needs CORS_ORIGINS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",")],
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "https://procurement-pilot-sih.vercel.app").split(",")],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -107,10 +122,14 @@ PUBLIC_BID_FIELDS = ("price", "emd", "turnover", "address", "submitted_at", "gst
 
 
 @app.post("/api/auth/login")
-def login(body: LoginIn):
-    user = auth.authenticate(body.username.strip(), body.password)
+def login(body: LoginIn, request: Request):
+    username = body.username.strip()
+    if not limits.sign_in_allowed(request, username):
+        raise HTTPException(429, f"Too many wrong tries for this account. Wait {limits.TRY_MINUTES} minutes and try again.")
+    user = auth.authenticate(username, body.password)
     if not user:
         raise HTTPException(401, "Wrong username or password.")
+    limits.sign_in_worked(request, username)
     log_access(user["username"], user["role"], "login")
     return {"access_token": auth.issue_token(user), "token_type": "bearer", "username": user["username"],
             "role": user["role"], "expires_in": auth.JWT_TTL_SECONDS}
@@ -139,14 +158,17 @@ def tenders(user: dict = Depends(auth.current_user)):
 
 
 @app.get("/api/evaluate-seed")
-def evaluate_seed(tender_id: str, bidder_name: str, user: dict = Depends(auth.current_user)):
+def evaluate_seed(request: Request, tender_id: str, bidder_name: str, user: dict = Depends(auth.current_user)):
     tender = _tender(tender_id)
     bidder = tender["bidders"].get(bidder_name)
     if not bidder:
         raise HTTPException(404, f"{bidder_name} has not bid on {tender_id}.")
+    if not limits.take(request, "evaluate"):
+        raise HTTPException(429, "Today's evaluations from this network are used up. They start again after midnight (IST).")
     results = C.run_all_checks(tender_id, tender, bidder_name, bidder)
     score, verdict, breakdown = C.score_and_verdict(results)
-    ai = llm.reason(tender, bidder_name, results, score, verdict)
+    # Over the limit the checks still run; only the written recommendation comes from rules instead of the model.
+    ai = llm.reason(tender, bidder_name, results, score, verdict, use_model=llm.configured() and limits.take(request, "ai"))
     row = {"ts": now_iso(), "tender_id": tender_id, "bidder_name": bidder_name, "checks_json": json.dumps(results),
            "compliance_score": score, "ai_verdict": verdict, "ai_reasoning": ai["ai_reasoning"], "ai_source": ai["ai_source"],
            "evaluated_by": user["username"], "risk_level": breakdown["risk_level"]}
@@ -219,7 +241,7 @@ def registries(user: dict = Depends(auth.current_user)):
 
 
 @app.post("/api/documents/extract")
-async def extract_document(tender_id: str = Form(...), bidder_name: str = Form(...), file: UploadFile = File(...),
+async def extract_document(request: Request, tender_id: str = Form(...), bidder_name: str = Form(...), file: UploadFile = File(...),
                            user: dict = Depends(auth.current_user)):
     tender = _tender(tender_id)
     bidder = tender["bidders"].get(bidder_name)
@@ -230,10 +252,12 @@ async def extract_document(tender_id: str = Form(...), bidder_name: str = Form(.
         raise HTTPException(413, "The file is larger than 4 MB.")
     if not blob.startswith(b"%PDF"):
         raise HTTPException(415, "Upload a PDF file.")
+    if not limits.take(request, "upload"):
+        raise HTTPException(429, UPLOADS_USED)
     try:
         out = documents.extract(blob, bidder_name, bidder)
     except Exception as e:
-        print(f"[documents] extract failed: {type(e).__name__}: {e}", flush=True)
+        print(f"[documents] extract failed: {type(e).__name__}", flush=True)
         raise HTTPException(422, "This PDF could not be read.")
     log_access(user["username"], user["role"], "document_extract", f"{tender_id} / {bidder_name} / {file.filename}")
     return dict(out, filename=file.filename, tender_id=tender_id, bidder_name=bidder_name)
@@ -305,7 +329,7 @@ def _rulebook_out(r) -> dict:
 
 
 @app.post("/api/rulebooks/extract")
-async def rulebook_extract(tender_id: str = Form(...), file: UploadFile = File(...), user: dict = Depends(auth.current_user)):
+async def rulebook_extract(request: Request, tender_id: str = Form(...), file: UploadFile = File(...), user: dict = Depends(auth.current_user)):
     record = TENDERS.get(tender_id)
     if not record:
         raise HTTPException(404, f"Unknown tender: {tender_id}")
@@ -314,10 +338,12 @@ async def rulebook_extract(tender_id: str = Form(...), file: UploadFile = File(.
         raise HTTPException(413, "The file is larger than 4 MB.")
     if not blob.startswith(b"%PDF"):
         raise HTTPException(415, "Upload the tender document as a PDF.")
+    if not limits.take(request, "upload"):
+        raise HTTPException(429, UPLOADS_USED)
     try:
         doc = documents.read_document(blob)
     except Exception as e:
-        print(f"[rulebook] read failed: {type(e).__name__}: {e}", flush=True)
+        print(f"[rulebook] read failed: {type(e).__name__}", flush=True)
         raise HTTPException(422, "This PDF could not be read.")
     if not doc["pages"]:
         raise HTTPException(422, doc["note"] or "No text could be read from this PDF.")
@@ -421,7 +447,7 @@ def languages():
 
 
 @app.post("/api/translate")
-def translate(body: TranslateIn, user: dict = Depends(auth.current_user)):
+def translate(body: TranslateIn, request: Request, user: dict = Depends(auth.current_user)):
     if body.target not in sarvam.CODES:
         raise HTTPException(422, f"Unsupported language: {body.target}")
     texts = [t for t in body.texts if isinstance(t, str)][:200]
@@ -431,7 +457,13 @@ def translate(body: TranslateIn, user: dict = Depends(auth.current_user)):
         return {"target": body.target, "translations": texts, "engine": None, "translated": 0, "cached": 0, "failed": 0}
     if not sarvam.configured():
         raise HTTPException(503, "Translation needs the Sarvam API key on the server.")
-    out = sarvam.translate_many(texts, body.target, _cache_get(body.target), _cache_put(body.target))
+    # Lines translated before cost nothing, so only new characters count towards the day.
+    cached = _cache_get(body.target)
+    known = {t: cached(t) for t in set(texts)}
+    new = sum(len(t) for t, done in known.items() if done is None)
+    if new and not limits.take(request, "translate", new):
+        raise HTTPException(429, "Translation has reached today's limit. New lines stay in English until midnight (IST).")
+    out = sarvam.translate_many(texts, body.target, known.get, _cache_put(body.target))
     if out["failed"] and not out["translated"] and not out["cached"]:
         raise HTTPException(502, "Sarvam did not answer. The interface stays in English for now.")
     return {"target": body.target, "translations": [out["results"].get(t, t) for t in texts], "engine": sarvam.TRANSLATE_MODEL,

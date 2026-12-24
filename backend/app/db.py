@@ -135,6 +135,13 @@ _TRANSLATION_COLUMNS = """
     ts TEXT NOT NULL,
     UNIQUE (text_hash, lang)
 """
+# How often something was used in a day or a sign-in window (see limits.py).
+_USAGE_COLUMNS = """
+    period TEXT NOT NULL,
+    name TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY (period, name)
+"""
 
 
 def init_db():
@@ -160,6 +167,11 @@ def init_db():
             for col, ddl in _ADDED_LATER:
                 if col not in cols:
                     conn.execute(f"ALTER TABLE audit_log ADD COLUMN {col} {ddl}")
+    try:
+        with get_db() as conn:
+            conn.execute(f"CREATE TABLE IF NOT EXISTS usage_counts ({_USAGE_COLUMNS})")
+    except Exception as e:  # another instance is creating it right now
+        print(f"[limits] table not created: {type(e).__name__}", flush=True)
     # Records written before the ledger existed are sealed into its first entry.
     from . import ledger
     try:

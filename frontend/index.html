@@ -1319,7 +1319,7 @@ $('#loginForm').addEventListener('submit',function(e){
     S.token=r.access_token; S.user=r.username||u; S.role=r.role; setMode('live');
   },function(ex){
     if(ex.kind==='http' && ex.status===401) throw new Error(ex.message||'Wrong username or password.');
-    var a=E.users[u]; if(!a||a.password!==p) throw new Error('Wrong username or password. The backend is not answering, so only the demo accounts below work.');
+    var a=E.users[u]; if(!a||a.password!==p) throw new Error(ex.status===429?ex.message:'Wrong username or password. The backend is not answering, so only the demo accounts below work.');
     S.token=null; S.user=u; S.role=a.role; setMode('demo');
   }).then(function(){ btn.disabled=false; lbl.textContent='Sign in'; showConsole(); if(S.mode==='demo') toast('Backend not reachable. Running the demo engine on the same sample tenders.'); },
   function(ex){ btn.disabled=false; lbl.textContent='Sign in'; err.textContent=ex.message; if(G&&!RM) G.fromTo('#loginForm',{x:-8},{x:0,duration:.4,ease:'elastic.out(1,0.3)'}); });
@@ -1769,7 +1769,7 @@ function setLang(code,silent){
   translateRoot($('#console')).then(function(){ if(!silent) toast((TR.partial?'Some lines stayed in English. ':'')+'Workstation in '+info.name+'. Translated by Sarvam.'); TR.partial=false; },
     function(e){ var some=Object.keys(TR.cache[code]||{}).length>0;
       if(some&&!(e&&e.status===503)){ toast('Workstation in '+info.name+'. Some lines stayed in English because Sarvam was slow; they will fill in as you work.'); return; }
-      toast(e&&e.status===503?'Translation needs the Sarvam key on the server. Staying in English.':'Sarvam did not answer. Staying in English.'); setLang('en-IN',true); });
+      toast(e&&e.status===503?'Translation needs the Sarvam key on the server. Staying in English.':e&&e.status===429?e.message:'Sarvam did not answer. Staying in English.'); setLang('en-IN',true); });
 }
 function initLang(){
   var want='en-IN'; try{ want=localStorage.getItem('pp_lang')||'en-IN'; }catch(_){}

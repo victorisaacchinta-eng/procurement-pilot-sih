@@ -67,7 +67,7 @@ def read_document(blob: bytes) -> dict:
         ocr = sarvam.parse_pdf(src)
     except Exception as e:  # never let an OCR surprise take the whole check down
         if not isinstance(e, sarvam.SarvamError):
-            print(f"[documents] OCR failed: {type(e).__name__}: {e}", flush=True)
+            print(f"[documents] OCR failed: {type(e).__name__}", flush=True)
             e = f"an unexpected {type(e).__name__} reading Sarvam's reply"
         return {"pages": [], "page_count": len(pages), "method": None,
                 "note": f"This is a scanned document and OCR did not complete: {e}. Nothing was verified from this file."}
