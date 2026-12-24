@@ -77,12 +77,13 @@ def test_evaluation_keeps_working_when_the_model_limit_is_reached(monkeypatch, d
     assert out[2]["compliance_score"] == out[0]["compliance_score"] == 100
 
 
-def test_uploads_are_limited_per_person_and_for_everyone(daily):
+def test_uploads_are_limited_per_person_and_for_everyone(daily, capsys):
     daily["upload"] = (2, 3)
     assert [upload("10.0.2.1").status_code for _ in range(3)] == [200, 200, 429]
     assert [upload("10.0.2.2").status_code for _ in range(2)] == [200, 429]  # 3 for everyone; the refused one did not count
     r = upload("10.0.2.3")
     assert r.status_code == 429 and r.json()["detail"] == main.UPLOADS_USED
+    assert capsys.readouterr().out.count("today's total for upload is used up") == 1  # said once, not for every refusal
 
 
 def test_translation_counts_new_characters_only(monkeypatch, daily):
@@ -123,6 +124,12 @@ def test_no_address_is_stored():
     with get_db() as conn:
         names = [r["name"] for r in conn.execute("SELECT name FROM usage_counts").fetchall()]
     assert names and not any("203.0.113.77" in n for n in names)
+
+
+def test_very_long_input_is_refused():
+    assert sign_in("officer1", "x" * 5000, "10.0.6.1").status_code == 422
+    body = {**VALVES, "decision": "Hold for Review", "override_reason": "x" * 5000}
+    assert client.post("/api/officer-decision", json=body, headers=OFF).status_code == 422
 
 
 def test_only_our_own_site_may_call_the_api_from_a_browser():

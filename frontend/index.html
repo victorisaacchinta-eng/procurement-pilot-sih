@@ -1418,7 +1418,7 @@ function evaluate(t,b){
     renderResult(t,b,res);
   });
 }
-function srcLabel(s){ if(!s) return ''; if(s.indexOf('model:')===0) return 'Reasoning layer · '+s.slice(6); if(s==='deterministic') return 'Deterministic summary (no model configured)'; if(s==='demo-engine') return 'Demo engine · deterministic summary'; return s; }
+function srcLabel(s){ if(!s) return ''; if(s.indexOf('model:')===0) return 'Reasoning layer · '+s.slice(6); if(s==='deterministic') return 'Deterministic summary (written by rules, no model)'; if(s==='demo-engine') return 'Demo engine · deterministic summary'; return s; }
 function renderResult(t,b,res){
   var run=$('#run'), key=t.id+'|'+b.name, dec=S.decided[key];
   var nP=res.checks.filter(function(c){return c.status==='PASS';}).length, nF=res.checks.filter(function(c){return c.status==='FLAG';}).length, nX=res.checks.length-nP-nF;

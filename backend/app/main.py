@@ -42,7 +42,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import alerts, auth, checks as C, collusion, documents, ledger, limits, llm, registry, rulebook, sarvam
 from .data import TENDERS
@@ -79,15 +79,15 @@ run_retention()
 
 
 class LoginIn(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=200)
+    password: str = Field(max_length=200)
 
 
 class DecisionIn(BaseModel):
     tender_id: str
     bidder_name: str
     decision: str
-    override_reason: str | None = None
+    override_reason: str | None = Field(None, max_length=2000)
 
 
 class TranslateIn(BaseModel):

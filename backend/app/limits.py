@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import Request
 
+from . import alerts
 from .auth import JWT_SECRET, USERS
 from .db import get_db
 
@@ -68,7 +69,9 @@ def take(request: Request, name: str, amount: int = 1) -> bool:
             total = _add(conn, today, name, amount)
             if total == amount:  # first use of the day
                 conn.execute("DELETE FROM usage_counts WHERE period < ?", ((now - timedelta(days=KEEP_DAYS)).date().isoformat(),))
-            return total <= everyone
+        if total - amount <= everyone < total:  # true once a day
+            alerts.notice(f"today's total for {name} is used up")
+        return total <= everyone
     except Exception as e:
         print(f"[limits] not counted: {type(e).__name__}", flush=True)
         return True
