@@ -48,8 +48,9 @@ def first_pages(blob: bytes, n: int) -> bytes:
     return out.getvalue()
 
 
-def read_document(blob: bytes) -> dict:
-    """Pages of text plus how they were read. Never raises for a scanned file; says what happened instead."""
+def read_document(blob: bytes, may_scan=lambda pages: True) -> dict:
+    """Pages of text plus how they were read. Never raises for a scanned file; says what happened instead.
+    `may_scan(pages)` is asked before OCR, which costs credits per page."""
     pages = read_pdf_pages(blob)
     chars = sum(len(re.sub(r"\s+", "", t)) for _, t in pages)
     if chars >= 20:
@@ -58,6 +59,10 @@ def read_document(blob: bytes) -> dict:
         return {"pages": [], "page_count": len(pages), "method": None,
                 "note": "No text layer found. This looks like a scanned document. Reading it needs OCR through Sarvam Vision, "
                         "which needs the Sarvam API key on the server. Nothing was verified from this file."}
+    if not may_scan(min(len(pages), sarvam.OCR_MAX_PAGES)):
+        return {"pages": [], "page_count": len(pages), "method": None,
+                "note": "This is a scanned document, and reading scans has reached today's limit. It starts again after midnight "
+                        "(IST). A PDF with a text layer still works. Nothing was verified from this file."}
     note = None
     src = blob
     if len(pages) > sarvam.OCR_MAX_PAGES:
@@ -67,7 +72,7 @@ def read_document(blob: bytes) -> dict:
         ocr = sarvam.parse_pdf(src)
     except Exception as e:  # never let an OCR surprise take the whole check down
         if not isinstance(e, sarvam.SarvamError):
-            print(f"[documents] OCR failed: {type(e).__name__}: {e}", flush=True)
+            print(f"[documents] OCR failed: {type(e).__name__}", flush=True)
             e = f"an unexpected {type(e).__name__} reading Sarvam's reply"
         return {"pages": [], "page_count": len(pages), "method": None,
                 "note": f"This is a scanned document and OCR did not complete: {e}. Nothing was verified from this file."}
@@ -96,8 +101,8 @@ def find_all(pages: list, rx: re.Pattern, upper: bool = True) -> list:
     return out
 
 
-def extract(blob: bytes, bidder_name: str, bidder: dict) -> dict:
-    doc = read_document(blob)
+def extract(blob: bytes, bidder_name: str, bidder: dict, may_scan=lambda pages: True) -> dict:
+    doc = read_document(blob, may_scan)
     pages = doc["pages"]
     base = {"pages": doc["page_count"], "method": doc["method"], "text_layer": doc["method"] == "text layer"}
     if not pages:
