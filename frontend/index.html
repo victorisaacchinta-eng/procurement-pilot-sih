@@ -1718,7 +1718,7 @@ function printReport(t,b,res){
 /* ---------- languages: the 22 scheduled languages, through Sarvam Translate ---------- */
 var FONT={Bengali:'Noto Sans Bengali',Devanagari:'Noto Sans Devanagari',Gujarati:'Noto Sans Gujarati',Gurmukhi:'Noto Sans Gurmukhi',Kannada:'Noto Sans Kannada',Malayalam:'Noto Sans Malayalam',
   Oriya:'Noto Sans Oriya',Tamil:'Noto Sans Tamil',Telugu:'Noto Sans Telugu','Ol Chiki':'Noto Sans Ol Chiki',Arabic:'Noto Naskh Arabic'};
-var TR={lang:'en-IN',langs:E.languages||[],configured:null,cache:{},failed:{},pending:{},orig:new WeakMap(),done:new WeakMap(),nodes:new Set(),timer:0,obs:null,inflight:0,partial:false};
+var TR={lang:'en-IN',langs:E.languages||[],configured:null,cache:{},failed:{},pending:{},orig:new WeakMap(),done:new WeakMap(),nodes:new Set(),timer:0,obs:null,inflight:0,partial:false,note:'',got:0};
 var TR_SKIP='script,style,textarea,input,select,option,code,svg,canvas,.mono,.num,.seal,[translate="no"]';
 function langInfo(c){ return TR.langs.filter(function(l){ return l.code===c; })[0]; }
 function fillLangSel(){ var sel=$('#langSel'); sel.innerHTML=TR.langs.map(function(l){ return '<option value="'+esc(l.code)+'"'+(l.rtl?' dir="rtl"':'')+'>'+esc(l.native)+(l.code==='en-IN'?'':' · '+esc(l.name))+'</option>'; }).join(''); sel.value=TR.lang; }
@@ -1744,7 +1744,7 @@ function translateRoot(root){
   trBusy(1);
   // two requests at a time, so a full screen stays inside Sarvam's rate limit; the screen fills in as each part lands
   var send=function(c){ return api('/api/translate',{method:'POST',body:{target:lang,texts:c},timeout:75000}).then(function(r){
-      c.forEach(function(t,i){ cache[t]=r.translations[i]; if(r.failed&&r.translations[i]===t) failed[t]=1; }); if(r.failed) TR.partial=true; release(c); apply(); },
+      c.forEach(function(t,i){ cache[t]=r.translations[i]; if(r.failed&&r.translations[i]===t) failed[t]=1; }); if(r.failed) TR.partial=true; TR.note=r.note||TR.note; TR.got+=r.translated+r.cached; release(c); apply(); },
       function(e){ release(c); throw e; }); };
   var lanes=[chunks.filter(function(_,i){ return i%2===0; }),chunks.filter(function(_,i){ return i%2===1; })].map(function(list){
     return list.reduce(function(p,c){ return p.then(function(){ return send(c); }); },Promise.resolve()); });
@@ -1765,8 +1765,8 @@ function setLang(code,silent){
   ws.setAttribute('lang',code==='en-IN'?'en':(code==='od-IN'?'or':code.split('-')[0]));
   if(code==='en-IN'){ ws.style.removeProperty('--f-script'); trObserve(false); return; }
   var c=TR.cache[code], f=TR.failed[code]; if(c&&f){ Object.keys(f).forEach(function(k){ delete c[k]; }); TR.failed[code]={}; } // retry lines Sarvam missed last time
-  loadFont(info.script); trObserve(true);
-  translateRoot($('#console')).then(function(){ if(!silent) toast((TR.partial?'Some lines stayed in English. ':'')+'Workstation in '+info.name+'. Translated by Sarvam.'); TR.partial=false; },
+  loadFont(info.script); trObserve(true); TR.note=''; TR.got=0;
+  translateRoot($('#console')).then(function(){ if(TR.note){ toast(TR.note); if(!TR.got) setLang('en-IN',true); return; } if(!silent) toast((TR.partial?'Some lines stayed in English. ':'')+'Workstation in '+info.name+'. Translated by Sarvam.'); TR.partial=false; },
     function(e){ var some=Object.keys(TR.cache[code]||{}).length>0;
       if(some&&!(e&&e.status===503)){ toast('Workstation in '+info.name+'. Some lines stayed in English because Sarvam was slow; they will fill in as you work.'); return; }
       toast(e&&e.status===503?'Translation needs the Sarvam key on the server. Staying in English.':e&&e.status===429?e.message:'Sarvam did not answer. Staying in English.'); setLang('en-IN',true); });

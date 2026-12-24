@@ -1,13 +1,14 @@
 """
 Counted limits: wrong sign-ins per 15 minutes, and per day the model, document
-reading, translation and evaluations.
+reading, scanned pages, translation and evaluations.
 
 Counts live in the database, so every server instance sees the same number. A
 person is a keyed hash of the network address, never the address itself, and
-rows older than a week are deleted. If the count can't be read, the request goes
-through: a counter must never take the workstation down.
+rows older than a week are deleted. If the count can't be read, checks, uploads
+and sign-in go through and nothing is sent to Sarvam: a broken counter must
+neither take the workstation down nor spend credits.
 
-  LIMITS   override, "name=per person/everyone,..." e.g. LIMITS=ai=100/600,upload=40/120
+  LIMITS   override, "name=per person/everyone,..." e.g. LIMITS=ai=20/40,translate=500/500
   AI_OFF   1 switches the model, document reading and translation off (redeploy to apply)
 """
 import hashlib
@@ -26,8 +27,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 WRONG_TRIES = 10
 TRY_MINUTES = 15
 KEEP_DAYS = 7
-# name: (per person, everyone) per day in India. Translation counts characters, and only new ones.
-DAILY = {"ai": (100, 600), "upload": (40, 120), "translate": (30_000, 60_000), "evaluate": (200, 2000)}
+# name: (per person, everyone) per day in India. Translation counts characters, and only new ones; scan counts pages.
+# ai, scan and translate use Sarvam credits: 500 characters or 2 scanned pages are 1 credit.
+DAILY = {"ai": (20, 40), "scan": (2, 2), "translate": (500, 500), "upload": (40, 120), "evaluate": (200, 2000)}
+PAID = ("ai", "scan", "translate")
 for _entry in filter(None, os.environ.get("LIMITS", "").replace(" ", "").split(",")):
     _name, _, _pair = _entry.partition("=")
     _person, _, _all = _pair.partition("/")
@@ -55,7 +58,8 @@ def _add(conn, period: str, name: str, amount: int = 1) -> int:
 
 
 def take(request: Request, name: str, amount: int = 1) -> bool:
-    """Count one use. False when this person or everyone together is over today's limit, or the switch is off."""
+    """Count one use. False when it does not fit into today's limit for this person or for everyone, or the switch is off.
+    What does not fit is taken off the count again, so a smaller request can still go through."""
     if AI_OFF and name != "evaluate":
         return False
     per_person, everyone = DAILY[name]
@@ -64,17 +68,24 @@ def take(request: Request, name: str, amount: int = 1) -> bool:
     try:
         with get_db() as conn:
             # The person is counted first, so one person over the limit can't use up everybody's share.
-            if _add(conn, today, f"{name}:{_person(request)}", amount) > per_person:
+            mine = f"{name}:{_person(request)}"
+            if _add(conn, today, mine, amount) > per_person:
+                _add(conn, today, mine, -amount)
                 return False
             total = _add(conn, today, name, amount)
             if total == amount:  # first use of the day
                 conn.execute("DELETE FROM usage_counts WHERE period < ?", ((now - timedelta(days=KEEP_DAYS)).date().isoformat(),))
-        if total - amount <= everyone < total:  # true once a day
+            if total <= everyone:
+                return True
+            _add(conn, today, name, -amount)
+            _add(conn, today, mine, -amount)
+            first = _add(conn, today, f"told:{name}") == 1
+        if first:
             alerts.notice(f"today's total for {name} is used up")
-        return total <= everyone
+        return False
     except Exception as e:
         print(f"[limits] not counted: {type(e).__name__}", flush=True)
-        return True
+        return name not in PAID
 
 
 def _sign_in_key(request: Request, username: str) -> tuple[str, str]:

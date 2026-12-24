@@ -260,7 +260,8 @@ Before a recording or a review window, sign in as `admin1`, open **Audit log** a
 
 - **Sign-in:** after ten wrong tries an account waits up to 15 minutes on that network.
 - **Daily limits:** the model, document reading and translation have a limit per person and a total per day, counted
-  in the database. When the model's share is used up, the fifteen checks still run and the summary is written by rules.
+  in the database. When one is used up, the fifteen checks still run, the summary is written by rules and new lines stay
+  in English.
 - **Browser access:** the API answers the site's own address only.
 - **Privacy:** network addresses are kept as a keyed hash and deleted after a week. Error messages and server logs
   leave out document text and what people typed.

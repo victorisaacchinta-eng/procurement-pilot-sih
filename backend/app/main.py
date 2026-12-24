@@ -255,7 +255,7 @@ async def extract_document(request: Request, tender_id: str = Form(...), bidder_
     if not limits.take(request, "upload"):
         raise HTTPException(429, UPLOADS_USED)
     try:
-        out = documents.extract(blob, bidder_name, bidder)
+        out = documents.extract(blob, bidder_name, bidder, lambda pages: limits.take(request, "scan", pages))
     except Exception as e:
         print(f"[documents] extract failed: {type(e).__name__}", flush=True)
         raise HTTPException(422, "This PDF could not be read.")
@@ -341,14 +341,15 @@ async def rulebook_extract(request: Request, tender_id: str = Form(...), file: U
     if not limits.take(request, "upload"):
         raise HTTPException(429, UPLOADS_USED)
     try:
-        doc = documents.read_document(blob)
+        doc = documents.read_document(blob, lambda pages: limits.take(request, "scan", pages))
     except Exception as e:
         print(f"[rulebook] read failed: {type(e).__name__}", flush=True)
         raise HTTPException(422, "This PDF could not be read.")
     if not doc["pages"]:
         raise HTTPException(422, doc["note"] or "No text could be read from this PDF.")
     rules = rulebook.extract_rules(doc["pages"])
-    data = {"rules": rules, "suggestions": rulebook.suggest(doc["pages"], rules), "comparison": rulebook.compare(rules, record),
+    suggestions = rulebook.suggest(doc["pages"], rules) if llm.configured() and limits.take(request, "ai") else []
+    data = {"rules": rules, "suggestions": suggestions, "comparison": rulebook.compare(rules, record),
             "pages": doc["page_count"], "method": doc["method"], "note": doc["note"]}
     with get_db() as conn:
         rid = conn.insert("INSERT INTO rulebooks (ts, tender_id, filename, rules_json, extracted_by, status) VALUES (?,?,?,?,?,?)",
@@ -462,7 +463,10 @@ def translate(body: TranslateIn, request: Request, user: dict = Depends(auth.cur
     known = {t: cached(t) for t in set(texts)}
     new = sum(len(t) for t, done in known.items() if done is None)
     if new and not limits.take(request, "translate", new):
-        raise HTTPException(429, "Translation has reached today's limit. New lines stay in English until midnight (IST).")
+        done = [known[t] for t in texts if known[t] is not None]
+        return {"target": body.target, "translations": [known[t] if known[t] is not None else t for t in texts],
+                "engine": sarvam.TRANSLATE_MODEL, "translated": 0, "cached": len(done), "failed": len(texts) - len(done),
+                "note": "Today's translation limit is reached. New lines stay in English until midnight (IST)."}
     out = sarvam.translate_many(texts, body.target, known.get, _cache_put(body.target))
     if out["failed"] and not out["translated"] and not out["cached"]:
         raise HTTPException(502, "Sarvam did not answer. The interface stays in English for now.")

@@ -97,9 +97,43 @@ def test_translation_counts_new_characters_only(monkeypatch, daily):
     assert ask(first).json()["translations"] == ["limit test rekha number one"]
     for _ in range(3):
         assert ask(first).json()["cached"] == 1  # known lines stay free
-    r = ask("limit test line number two")
-    assert r.status_code == 429 and "stay in English" in r.json()["detail"]
-    assert ask(first).status_code == 200
+    second = "limit test line number two"
+    r = ask(first, second).json()  # what does not fit stays in English, what is known is still translated
+    assert r["translations"] == ["limit test rekha number one", second]
+    assert (r["translated"], r["cached"], r["failed"]) == (0, 1, 1) and "stay in English" in r["note"]
+    assert ask("two").json()["translated"] == 1  # the refused line did not use up the day
+
+
+def test_the_day_never_goes_past_the_translation_total(monkeypatch, daily):
+    sent = []
+    monkeypatch.setattr(sarvam, "configured", lambda: True)
+    monkeypatch.setattr(sarvam, "_translate_raw", lambda text, target: sent.append(len(text)) or text)
+    for i in range(30):  # thirty people, one new line each
+        client.post("/api/translate", json={"target": "ta-IN", "texts": [f"visitor {i} reads a new line of forty letters"]},
+                    headers=at(f"10.0.8.{i}"))
+    assert 400 < sum(sent) <= daily["translate"][1] == 500
+
+
+def test_scanned_pages_have_their_own_total(monkeypatch, daily):
+    pages = []
+    monkeypatch.setattr(sarvam, "configured", lambda: True)
+    monkeypatch.setattr(sarvam, "parse_pdf", lambda blob: pages.append(1) or [(1, "GSTIN 24AAACP1234A1Z5")])
+    scan = open(main.FRONTEND_DIR / "samples" / "ratnagiri-registration-scanned-sample.pdf", "rb").read()
+    said = [upload("10.0.9.1", scan).json()["summary"] for _ in range(3)]
+    assert ["today's limit" in s for s in said] == [False, False, True] and len(pages) == 2
+
+
+def test_reading_a_tender_counts_as_a_model_answer(monkeypatch, daily):
+    daily["ai"] = (1, 1)
+    calls = []
+    monkeypatch.setattr(llm, "configured", lambda: True)
+    monkeypatch.setattr(llm, "_post", lambda payload: calls.append(1) or {"choices": [{"message": {"content": "[]"}}]})
+    tender = open(main.FRONTEND_DIR / "samples" / "tanker-transport-tender-sample.pdf", "rb").read()
+    for _ in range(2):
+        r = client.post("/api/rulebooks/extract", data={"tender_id": "tanker-transport"},
+                        files={"file": ("t.pdf", tender, "application/pdf")}, headers=at("10.0.10.1"))
+        assert r.status_code == 200 and r.json()["rules"]
+    assert len(calls) == 1
 
 
 def test_the_switch_turns_the_paid_parts_off(monkeypatch, daily):
@@ -117,6 +151,10 @@ def test_a_broken_counter_never_stops_the_app(monkeypatch):
     monkeypatch.setattr(limits, "get_db", broken)
     assert sign_in("officer1", "officer123", "10.0.5.1").status_code == 200
     assert upload("10.0.5.1").status_code == 200
+    # Without a count nothing that costs credits is sent.
+    monkeypatch.setattr(llm, "configured", lambda: True)
+    monkeypatch.setattr(llm, "_post", lambda payload: pytest.fail("the model was called"))
+    assert client.get("/api/evaluate-seed", params=VALVES, headers=at("10.0.5.1")).json()["ai_source"] == "deterministic"
 
 
 def test_no_address_is_stored():
