@@ -96,7 +96,11 @@ def languages() -> list:
 
 
 class SarvamError(Exception):
-    pass
+    """str(e) is fit to show an officer. `detail` holds Sarvam's own words and stays on the server."""
+
+    def __init__(self, message: str, detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
 
 
 def _request(method: str, path: str, *, body: bytes | None = None, content_type: str | None = None, timeout: float = 30,
@@ -126,9 +130,11 @@ def _request(method: str, path: str, *, body: bytes | None = None, content_type:
             detail = str(err.get("message") or err.get("detail") or "")[:200]
         except (ValueError, OSError, AttributeError):
             pass
-        raise SarvamError(f"Sarvam returned HTTP {e.code}" + (f": {detail}" if detail else "")) from None
+        if e.code not in (400, 422):  # those two can quote what was sent
+            print(f"[sarvam] HTTP {e.code} on {path.split('?')[0]}: {detail}", flush=True)
+        raise SarvamError(f"Sarvam returned HTTP {e.code}", detail) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise SarvamError(f"Sarvam did not answer ({type(e).__name__})") from None
+        raise SarvamError("Sarvam did not answer", type(e).__name__) from None
 
 
 def _body(raw: bytes) -> str:
@@ -318,7 +324,7 @@ def parse_pdf(blob: bytes, language: str = "en-IN", sleep=time.sleep) -> list:
         try:
             data = _request("GET", f"/doc-ai/v1/job/{job_id}/results?format={fmt}", timeout=60, raw=True)
         except SarvamError as e:
-            if "cannot serve" not in str(e) or fmt == RESULT_FORMATS[-1]:
+            if "cannot serve" not in f"{e} {e.detail}" or fmt == RESULT_FORMATS[-1]:
                 raise
             continue
         res = _from_zip(data) if data[:4] == b"PK\x03\x04" else json.loads(_body(data) or "{}")

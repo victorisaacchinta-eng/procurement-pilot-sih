@@ -1319,7 +1319,7 @@ $('#loginForm').addEventListener('submit',function(e){
     S.token=r.access_token; S.user=r.username||u; S.role=r.role; setMode('live');
   },function(ex){
     if(ex.kind==='http' && ex.status===401) throw new Error(ex.message||'Wrong username or password.');
-    var a=E.users[u]; if(!a||a.password!==p) throw new Error('Wrong username or password. The backend is not answering, so only the demo accounts below work.');
+    var a=E.users[u]; if(!a||a.password!==p) throw new Error(ex.status===429?ex.message:'Wrong username or password. The backend is not answering, so only the demo accounts below work.');
     S.token=null; S.user=u; S.role=a.role; setMode('demo');
   }).then(function(){ btn.disabled=false; lbl.textContent='Sign in'; showConsole(); if(S.mode==='demo') toast('Backend not reachable. Running the demo engine on the same sample tenders.'); },
   function(ex){ btn.disabled=false; lbl.textContent='Sign in'; err.textContent=ex.message; if(G&&!RM) G.fromTo('#loginForm',{x:-8},{x:0,duration:.4,ease:'elastic.out(1,0.3)'}); });
@@ -1418,7 +1418,7 @@ function evaluate(t,b){
     renderResult(t,b,res);
   });
 }
-function srcLabel(s){ if(!s) return ''; if(s.indexOf('model:')===0) return 'Reasoning layer · '+s.slice(6); if(s==='deterministic') return 'Deterministic summary (no model configured)'; if(s==='demo-engine') return 'Demo engine · deterministic summary'; return s; }
+function srcLabel(s){ if(!s) return ''; if(s.indexOf('model:')===0) return 'Reasoning layer · '+s.slice(6); if(s==='deterministic') return 'Deterministic summary (written by rules, no model)'; if(s==='demo-engine') return 'Demo engine · deterministic summary'; return s; }
 function renderResult(t,b,res){
   var run=$('#run'), key=t.id+'|'+b.name, dec=S.decided[key];
   var nP=res.checks.filter(function(c){return c.status==='PASS';}).length, nF=res.checks.filter(function(c){return c.status==='FLAG';}).length, nX=res.checks.length-nP-nF;
@@ -1718,7 +1718,7 @@ function printReport(t,b,res){
 /* ---------- languages: the 22 scheduled languages, through Sarvam Translate ---------- */
 var FONT={Bengali:'Noto Sans Bengali',Devanagari:'Noto Sans Devanagari',Gujarati:'Noto Sans Gujarati',Gurmukhi:'Noto Sans Gurmukhi',Kannada:'Noto Sans Kannada',Malayalam:'Noto Sans Malayalam',
   Oriya:'Noto Sans Oriya',Tamil:'Noto Sans Tamil',Telugu:'Noto Sans Telugu','Ol Chiki':'Noto Sans Ol Chiki',Arabic:'Noto Naskh Arabic'};
-var TR={lang:'en-IN',langs:E.languages||[],configured:null,cache:{},failed:{},pending:{},orig:new WeakMap(),done:new WeakMap(),nodes:new Set(),timer:0,obs:null,inflight:0,partial:false};
+var TR={lang:'en-IN',langs:E.languages||[],configured:null,cache:{},failed:{},pending:{},orig:new WeakMap(),done:new WeakMap(),nodes:new Set(),timer:0,obs:null,inflight:0,partial:false,note:'',got:0};
 var TR_SKIP='script,style,textarea,input,select,option,code,svg,canvas,.mono,.num,.seal,[translate="no"]';
 function langInfo(c){ return TR.langs.filter(function(l){ return l.code===c; })[0]; }
 function fillLangSel(){ var sel=$('#langSel'); sel.innerHTML=TR.langs.map(function(l){ return '<option value="'+esc(l.code)+'"'+(l.rtl?' dir="rtl"':'')+'>'+esc(l.native)+(l.code==='en-IN'?'':' · '+esc(l.name))+'</option>'; }).join(''); sel.value=TR.lang; }
@@ -1744,7 +1744,7 @@ function translateRoot(root){
   trBusy(1);
   // two requests at a time, so a full screen stays inside Sarvam's rate limit; the screen fills in as each part lands
   var send=function(c){ return api('/api/translate',{method:'POST',body:{target:lang,texts:c},timeout:75000}).then(function(r){
-      c.forEach(function(t,i){ cache[t]=r.translations[i]; if(r.failed&&r.translations[i]===t) failed[t]=1; }); if(r.failed) TR.partial=true; release(c); apply(); },
+      c.forEach(function(t,i){ cache[t]=r.translations[i]; if(r.failed&&r.translations[i]===t) failed[t]=1; }); if(r.failed) TR.partial=true; TR.note=r.note||TR.note; TR.got+=r.translated+r.cached; release(c); apply(); },
       function(e){ release(c); throw e; }); };
   var lanes=[chunks.filter(function(_,i){ return i%2===0; }),chunks.filter(function(_,i){ return i%2===1; })].map(function(list){
     return list.reduce(function(p,c){ return p.then(function(){ return send(c); }); },Promise.resolve()); });
@@ -1765,11 +1765,11 @@ function setLang(code,silent){
   ws.setAttribute('lang',code==='en-IN'?'en':(code==='od-IN'?'or':code.split('-')[0]));
   if(code==='en-IN'){ ws.style.removeProperty('--f-script'); trObserve(false); return; }
   var c=TR.cache[code], f=TR.failed[code]; if(c&&f){ Object.keys(f).forEach(function(k){ delete c[k]; }); TR.failed[code]={}; } // retry lines Sarvam missed last time
-  loadFont(info.script); trObserve(true);
-  translateRoot($('#console')).then(function(){ if(!silent) toast((TR.partial?'Some lines stayed in English. ':'')+'Workstation in '+info.name+'. Translated by Sarvam.'); TR.partial=false; },
+  loadFont(info.script); trObserve(true); TR.note=''; TR.got=0;
+  translateRoot($('#console')).then(function(){ if(TR.note){ toast(TR.note); if(!TR.got) setLang('en-IN',true); return; } if(!silent) toast((TR.partial?'Some lines stayed in English. ':'')+'Workstation in '+info.name+'. Translated by Sarvam.'); TR.partial=false; },
     function(e){ var some=Object.keys(TR.cache[code]||{}).length>0;
       if(some&&!(e&&e.status===503)){ toast('Workstation in '+info.name+'. Some lines stayed in English because Sarvam was slow; they will fill in as you work.'); return; }
-      toast(e&&e.status===503?'Translation needs the Sarvam key on the server. Staying in English.':'Sarvam did not answer. Staying in English.'); setLang('en-IN',true); });
+      toast(e&&e.status===503?'Translation needs the Sarvam key on the server. Staying in English.':e&&e.status===429?e.message:'Sarvam did not answer. Staying in English.'); setLang('en-IN',true); });
 }
 function initLang(){
   var want='en-IN'; try{ want=localStorage.getItem('pp_lang')||'en-IN'; }catch(_){}
