@@ -4,13 +4,13 @@ name = "procurement-pilot"
 version = "3.0.0"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi==0.115.6",
-  "pydantic==2.10.4",
-  "PyJWT==2.10.1",
-  "python-dotenv==1.0.1",
-  "psycopg[binary]==3.2.3",
-  "pypdf==7.2.0",
-  "python-multipart==0.0.31",
+  "fastapi==0.168.5",
+  "pydantic==2.14.4",
+  "PyJWT==2.15.1",
+  "python-dotenv==1.2.5",
+  "psycopg[binary]==3.3.11",
+  "pypdf==7.4.2",
+  "python-multipart==0.0.37",
 ]
 
 [tool.vercel]
