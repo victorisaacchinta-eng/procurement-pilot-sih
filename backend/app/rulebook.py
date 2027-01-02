@@ -29,13 +29,16 @@ import re
 from . import llm
 
 LAKH, CRORE = 100_000, 10_000_000
-# Numbers between a label and its amount that are not the amount: "FY 2023-24", "31.03.2024", "31 March 2024".
+# Numbers between a label and its amount that are not the amount: "FY 2023-24", "31.03.2024", "31 March 2024",
+# "clause 4.2", "last 3 financial years".
 _YEAR, _MONTH = r"(?:19|20)\d{2}", r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 _NOT_MONEY = "(?:" + "|".join((
     rf"{_YEAR}\s*[-–/]\s*(?:{_YEAR}|\d{{2}})(?!,?\d)",
     r"\d{1,2}[-/.]\d{1,2}[-/.]\d{4}(?!\d)",
     rf"(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?\b{_MONTH}\s*(?:\d{{1,2}}\s*,\s*|,\s*)?{_YEAR}(?!,?\d)",
     rf"\b(?:FY|year|ending|ended)\s*:?\s*{_YEAR}(?!,?\d|\s*[-–/]\s*\d)",
+    r"\b(?:clause|para|section)\s*(?:no\.?\s*)?\d+(?:\.\d+)*(?!\.?\d)",
+    r"\d{1,2}\s*(?:\([a-z]+\)\s*)?(?:(?:consecutive|financial|preceding|previous)\s+){0,2}years?\b",
 )) + ")"
 _AMT = rf"(?:Rs\.?|INR|₹)?\s*(?!{_NOT_MONEY})([\d][\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr\.?|l\b)?"
 # Past a skipped number, stay in the same sentence: a new line has to carry on in lower case or be the amount.
@@ -43,7 +46,7 @@ _SAME_ITEM = r"(?!\b(?:EMD|earnest|estimated)\b|\n(?!\s*(?:(?-i:[a-z])|Rs|INR|�
 
 
 def _amount_after(reach: int) -> str:
-    """The first amount within `reach` characters, stepping over up to four dates or years on the way."""
+    """The first amount within `reach` characters, stepping over up to four such numbers on the way."""
     step = rf"(?!{_NOT_MONEY})[^\d₹]"
     return rf"(?:{step}){{0,{reach}}}?(?:{_NOT_MONEY}(?:{_SAME_ITEM}{step}){{0,{reach}}}?){{0,4}}?{_AMT}"
 

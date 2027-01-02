@@ -19,6 +19,14 @@ def test_a_date_with_no_amount_does_not_borrow_the_next_line():
     assert read("Average annual turnover for FY 2023-24 shall\nbe Rs 50 lakh", "min_turnover") == 5_000_000
 
 
+def test_clause_numbers_and_year_counts_before_the_amount_are_stepped_over():
+    for ref in ("(refer clause 2020)", "(see clause no. 4.2.1)", "as per section 5:"):
+        assert read(f"EMD amount {ref} Rs 40,000", "emd_amount") == 40_000, ref
+    for span in ("for the last 3 years", "of the previous 3 (three) financial years ending 31 March 2024"):
+        assert read(f"Average annual turnover {span} shall be Rs 50 lakh", "min_turnover") == 5_000_000, span
+    assert read("EMD amount: refer clause 2020", "emd_amount") is None
+
+
 def test_plain_amounts_still_read():
     assert read("Minimum Average Annual Turnover of the bidder (For 3 Years) 50 Lakh (s)", "min_turnover") == 5_000_000
     assert read("Earnest Money Deposit (EMD) of Rs. 1,50,000/- shall be paid", "emd_amount") == 150_000
