@@ -29,18 +29,36 @@ import re
 from . import llm
 
 LAKH, CRORE = 100_000, 10_000_000
-_AMT = r"(?:Rs\.?|INR|₹)?\s*([\d][\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr\.?|l\b)?"
+# Numbers between a label and its amount that are not the amount: "FY 2023-24", "31.03.2024", "31 March 2024".
+_YEAR, _MONTH = r"(?:19|20)\d{2}", r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_NOT_MONEY = "(?:" + "|".join((
+    rf"{_YEAR}\s*[-–/]\s*(?:{_YEAR}|\d{{2}})(?!,?\d)",
+    r"\d{1,2}[-/.]\d{1,2}[-/.]\d{4}(?!\d)",
+    rf"(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?\b{_MONTH}\s*(?:\d{{1,2}}\s*,\s*|,\s*)?{_YEAR}(?!,?\d)",
+    rf"\b(?:FY|year|ending|ended)\s*:?\s*{_YEAR}(?!,?\d|\s*[-–/]\s*\d)",
+)) + ")"
+_AMT = rf"(?:Rs\.?|INR|₹)?\s*(?!{_NOT_MONEY})([\d][\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|crores?|cr\.?|l\b)?"
+# Past a skipped number, stay in the same sentence: a new line has to carry on in lower case or be the amount.
+_SAME_ITEM = r"(?!\b(?:EMD|earnest|estimated)\b|\n(?!\s*(?:(?-i:[a-z])|Rs|INR|₹|\d)))"
+
+
+def _amount_after(reach: int) -> str:
+    """The first amount within `reach` characters, stepping over up to four dates or years on the way."""
+    step = rf"(?!{_NOT_MONEY})[^\d₹]"
+    return rf"(?:{step}){{0,{reach}}}?(?:{_NOT_MONEY}(?:{_SAME_ITEM}{step}){{0,{reach}}}?){{0,4}}?{_AMT}"
+
+
 YESNO = r"[^\n:]{0,60}?[:\s]+\b(yes|no|applicable|not\s+applicable|allowed|not\s+allowed)\b"
 NEGATED = re.compile(r"\bnot\s+(?:required|applicable|mandatory)\b|:\s*no\b", re.I)
 
 AMOUNT_RULES = [
     ("min_turnover", "Minimum average annual turnover",
      re.compile(r"(?:minimum\s+)?(?:average\s+)?annual\s+turnover(?:\s+of\s+the\s+bidder)?(?:\s*\((?:for\s+)?(?:last\s+)?\d+\s+(?:financial\s+)?years?\))?"
-                r"[^\d₹]{0,80}?" + _AMT, re.I)),
+                + _amount_after(80), re.I)),
     ("emd_amount", "EMD amount",
-     re.compile(r"(?:EMD\s+amount|earnest\s+money\s+deposit(?:\s*\(EMD\))?(?:\s+of)?)[^\d₹]{0,40}?" + _AMT, re.I)),
+     re.compile(r"(?:EMD\s+amount|earnest\s+money\s+deposit(?:\s*\(EMD\))?(?:\s+of)?)" + _amount_after(40), re.I)),
     ("estimated_value", "Estimated bid value",
-     re.compile(r"estimated\s+(?:bid\s+|tender\s+|contract\s+)?(?:value|cost)[^\d₹]{0,40}?" + _AMT, re.I)),
+     re.compile(r"estimated\s+(?:bid\s+|tender\s+|contract\s+)?(?:value|cost)" + _amount_after(40), re.I)),
 ]
 EXPERIENCE = re.compile(r"(?:years?\s+of\s+past\s+experience\s+required[^\d]{0,60}?(\d{1,2})\s*years?"
                         r"|(?:minimum\s+(?:of\s+)?)?(\d{1,2})\s*years?\s+(?:of\s+)?(?:past\s+|relevant\s+|similar\s+)?(?:experience|operations?|in\s+business))", re.I)
